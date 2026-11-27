@@ -6,7 +6,14 @@ Home Assistant custom integration for the AquaIllumination Prime aquarium lamp (
 
 ## Installation
 
-**HACS (recommended):** HACS → ⋮ → Custom repositories → add `https://github.com/Huede82/ha-ai-prime`, type "Integration" → search "AquaIllumination Prime" → Download → restart Home Assistant.
+**Marketplace (Home Assistant 2026.11 and newer, recommended):** Settings → Marketplace → **Add from link** →
+`Huede82/ha-ai-prime` (type "Integration" if asked) → open the repository → install → restart Home Assistant.
+Adding a link needs a one-time GitHub connection (device code, read-only). New versions then appear under
+Settings → Updates.
+
+**HACS (older Home Assistant versions):** HACS → ⋮ → Custom repositories → add
+`https://github.com/Huede82/ha-ai-prime`, type "Integration" → search "AquaIllumination Prime" → Download →
+restart Home Assistant.
 
 **Manual:** copy `custom_components/ai_prime` into your Home Assistant `config/custom_components/` directory and restart.
 
@@ -155,6 +162,9 @@ Einstellungen → Geräte & Dienste → AquaIllumination Prime → Konfigurieren
 Jede manuelle Änderung schaltet Naturmodus und internen Zeitplan aus.
 
 ## Changelog
+
+### Unreleased
+- README: installation via the Home Assistant Marketplace.
 
 ### 0.3.1
 - Preview: **Auf Lampe** — the playback runs on the real lamp; nature mode (or the previous schedule/colors)
