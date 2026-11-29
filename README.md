@@ -164,6 +164,10 @@ Jede manuelle Änderung schaltet Naturmodus und internen Zeitplan aus.
 ## Changelog
 
 ### Unreleased
+
+### 0.3.2
+- Fix: nature mode and lightning survive a Home Assistant restart while the lamp is unreachable (the
+  desired state is stored separately from the entity state, which is `unavailable` then).
 - README: installation via the Home Assistant Marketplace.
 
 ### 0.3.1

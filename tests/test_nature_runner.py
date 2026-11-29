@@ -13,10 +13,12 @@ from dataclasses import replace
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.const import ATTR_ENTITY_ID, STATE_ON, STATE_UNAVAILABLE
 from homeassistant.core import CoreState, State
+from homeassistant.helpers import restore_state as rs
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from pytest_homeassistant_custom_component.common import (
     async_fire_time_changed,
     mock_restore_cache,
+    mock_restore_cache_with_extra_data,
 )
 
 from custom_components.ai_prime.api import PrimeApiError
@@ -618,3 +620,129 @@ async def test_cloud_cover_unavailable_when_inactive_or_weather_stale(
     with patch.object(WeatherSource, "available", PropertyMock(return_value=False)):
         await runner.tick(NOW)
         assert hass.states.get(eid).state == STATE_UNAVAILABLE
+
+
+# -- restore while the lamp is unavailable (0.3.2) ----------------------------
+
+
+def _stored(hass_storage) -> dict:
+    return {
+        item["state"]["entity_id"]: item
+        for item in hass_storage["core.restore_state"]["data"]
+    }
+
+
+def _restore_with(hass, nature, lightning, nature_extra, lightning_extra):
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (State("switch.mock_title_nature_mode", nature), nature_extra),
+            (State("switch.mock_title_lightning", lightning), lightning_extra),
+        ],
+    )
+
+
+async def test_restore_on_when_last_state_was_unavailable(
+    hass, stop_patches, freezer
+) -> None:
+    freezer.move_to(NOW)
+    _restore_with(
+        hass, STATE_UNAVAILABLE, STATE_UNAVAILABLE, {"on": True}, {"on": True}
+    )
+    entry, m, state, runner = await _setup(hass, stop_patches, schedule=True)
+    await hass.async_block_till_done()
+    assert runner.active
+    assert runner.lightning_enabled
+
+
+async def test_not_restored_when_extra_data_off(hass, stop_patches, freezer) -> None:
+    freezer.move_to(NOW)
+    # extra data wins over a stale "on" state
+    _restore_with(hass, STATE_ON, STATE_ON, {"on": False}, {"on": False})
+    entry, m, state, runner = await _setup(hass, stop_patches, schedule=True)
+    await hass.async_block_till_done()
+    assert not runner.active
+    assert not runner.lightning_enabled
+
+
+async def test_legacy_state_on_without_extra_data_restores(
+    hass, stop_patches, freezer
+) -> None:
+    freezer.move_to(NOW)
+    mock_restore_cache(
+        hass,
+        [
+            State("switch.mock_title_nature_mode", STATE_ON),
+            State("switch.mock_title_lightning", STATE_ON),
+        ],
+    )
+    entry, m, state, runner = await _setup(hass, stop_patches, schedule=True)
+    await hass.async_block_till_done()
+    assert runner.active
+    assert runner.lightning_enabled
+
+
+async def test_legacy_state_unavailable_without_extra_data_not_restored(
+    hass, stop_patches, freezer
+) -> None:
+    freezer.move_to(NOW)
+    mock_restore_cache(hass, [State("switch.mock_title_nature_mode", STATE_UNAVAILABLE)])
+    entry, m, state, runner = await _setup(hass, stop_patches)
+    await hass.async_block_till_done()
+    assert not runner.active
+
+
+async def test_desired_state_persisted_while_unavailable(
+    hass, hass_storage, stop_patches, freezer
+) -> None:
+    """Switch on, coordinator fails (state unavailable): stored extra data stays on."""
+    freezer.move_to(NOW)
+    entry, m, state, runner = await _setup(hass, stop_patches)
+    await _nature_on(hass)
+    await _call(hass, "switch", "turn_on", get_eid(hass, "switch", "lightning"))
+    nature_eid = get_eid(hass, "switch", "nature_mode")
+    with patch(f"{P}.colors", AsyncMock(side_effect=PrimeApiError("down"))):
+        await entry.runtime_data.async_refresh()
+        await hass.async_block_till_done()
+        assert hass.states.get(nature_eid).state == STATE_UNAVAILABLE
+        data = rs.async_get(hass)
+        await data.async_dump_states()
+    await hass.async_block_till_done()
+    stored = _stored(hass_storage)
+    assert stored[nature_eid]["state"]["state"] == STATE_UNAVAILABLE
+    assert stored[nature_eid]["extra_data"] == {"on": True}
+    lightning_eid = get_eid(hass, "switch", "lightning")
+    assert stored[lightning_eid]["extra_data"] == {"on": True}
+    await runner.stop()
+
+
+async def test_turn_off_persists_off(hass, hass_storage, stop_patches, freezer) -> None:
+    freezer.move_to(NOW)
+    entry, m, state, runner = await _setup(hass, stop_patches)
+    await _nature_on(hass)
+    eid = get_eid(hass, "switch", "nature_mode")
+    await _call(hass, "switch", "turn_off", eid)
+    await hass.async_block_till_done()
+    data = rs.async_get(hass)
+    await data.async_dump_states()
+    await hass.async_block_till_done()
+    assert _stored(hass_storage)[eid]["extra_data"] == {"on": False}
+
+
+async def test_pending_restore_keeps_desired_on(
+    hass, hass_storage, stop_patches, freezer
+) -> None:
+    """Restart with the lamp still unreachable: the retry stays wanted, extra data stays on."""
+    freezer.move_to(NOW)
+    mock_restore_cache_with_extra_data(
+        hass,
+        [(State("switch.mock_title_nature_mode", STATE_UNAVAILABLE), {"on": True})],
+    )
+    hass.set_state(CoreState.starting)
+    entry, m, state, runner = await _setup(hass, stop_patches)
+    eid = get_eid(hass, "switch", "nature_mode")
+    assert not runner.active
+    data = rs.async_get(hass)
+    await data.async_dump_states()
+    await hass.async_block_till_done()
+    assert _stored(hass_storage)[eid]["extra_data"] == {"on": True}
